@@ -5,9 +5,11 @@ Offline policy inspection and regression checks for Mihomo. No networking, DNS, 
 
 ## 🥢 Try it / 快速试跑
 
-Python 3.10+ required. Install the CLI into your own virtual environment:
+需要 Python 3.10+。克隆仓库后，建议在自己的 Python 虚拟环境中安装。 / Clone the repository and install the CLI in a Python 3.10+ virtual environment.
 
 ```sh
+git clone https://github.com/BuBuXSY/RouteBento.git
+cd RouteBento
 python -m pip install .
 routebento check examples/before.yaml
 routebento explain examples/before.yaml search.example api.finance.example --json
@@ -16,7 +18,7 @@ routebento diff examples/before.yaml examples/after.yaml search.example api.fina
 
 最后一条会发现 `search.example` 从 `Asia-Example` 变成 `US-Example`，因为新加的较宽规则排在前面；`api.finance.example` 仍然是 `DIRECT`。案例全部是合成的；不要导入设备，也不用配置真实节点。也可运行 `python -m routebento`。
 
-The example changes the search policy because a broader suffix is now evaluated first. The example finance route is unchanged. These are synthetic, non-deployable fixtures.
+The example changes the search policy because a broader suffix is now evaluated first. The example finance route is unchanged. These are synthetic, non-deployable fixtures. The last command deliberately returns exit code `3` to signal that it found a policy change.
 
 ## 📋 What gets checked / 检查范围
 
