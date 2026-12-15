@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "routebento"
+version = "0.1.0"
+description = "Offline routing review and regression checks for Mihomo configs"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6.0.1,<7"]
+
+[project.scripts]
+routebento = "routebento.cli:main"
+
+[tool.setuptools]
+packages = ["routebento"]

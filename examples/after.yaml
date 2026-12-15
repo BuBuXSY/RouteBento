@@ -1,0 +1,11 @@
+# 🧭 Synthetic fixture with an earlier broad rule masking the intended policy.
+mode: rule
+proxy-groups:
+  - {name: Asia-Example, type: select, proxies: [DIRECT, REJECT]}
+  - {name: US-Example, type: select, proxies: [DIRECT, REJECT]}
+rules:
+  - DOMAIN,api.finance.example,DIRECT
+  - DOMAIN-SUFFIX,example,US-Example
+  - DOMAIN-SUFFIX,search.example,Asia-Example
+  - IP-CIDR,192.0.2.0/24,DIRECT,no-resolve
+  - MATCH,REJECT
