@@ -18,3 +18,4 @@ jobs:
       - run: python -m pip install .
       - run: python -m unittest discover -v -s tests
       - run: routebento check examples/before.yaml --json
+      - run: routebento verify examples/before.yaml search.example=Asia-Example api.finance.example=DIRECT --json

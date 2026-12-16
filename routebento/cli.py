@@ -129,6 +129,24 @@ def endpoint(value):
         return hostname(value)
 
 
+def expectation(value):
+    target, separator, policy = value.partition("=")
+    if not separator:
+        raise Invalid("expected TARGET=POLICY for each verification")
+    endpoint(target)
+    return target, name(policy)
+
+
+def display_route(result, reveal):
+    """Remove direct node labels from both confirmed and tentative results."""
+    output = result.copy()
+    if not reveal and output.get("policy_type") == "node":
+        output.pop("policy", None)
+    if "candidate" in output:
+        output["candidate"] = display_route(output["candidate"], reveal)
+    return output
+
+
 @dataclass(frozen=True)
 class Rule:
     index: int
@@ -308,13 +326,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version="RouteBento 0.1.0")
     sub = parser.add_subparsers(dest="mode", required=True)
-    for cmd, paths in (("check", ("config",)), ("explain", ("config",)), ("diff", ("before", "after"))):
+    for cmd, paths in (("check", ("config",)), ("explain", ("config",)),
+                       ("diff", ("before", "after")), ("verify", ("config",))):
         child = sub.add_parser(cmd, allow_abbrev=False)
         for key in paths:
             child.add_argument(key, type=Path)
         if cmd != "check":
-            child.add_argument("targets", nargs="+", metavar="TARGET")
-            child.add_argument("--require-known", action="store_true", help="fail on indeterminate routes")
+            child.add_argument("targets", nargs="+", metavar="TARGET=POLICY" if cmd == "verify" else "TARGET")
+            if cmd != "verify":
+                child.add_argument("--require-known", action="store_true", help="fail on indeterminate routes")
             child.add_argument("--show-node-names", action="store_true", help="opt in to printing node labels")
         child.add_argument("--json", action="store_true", help="output schema-versioned JSON")
     args = parser.parse_args(argv)
@@ -332,10 +352,20 @@ def main(argv=None):
             if len(args.targets) > MAX_TARGETS:
                 raise Invalid("provide at most 128 targets")
             rows = []
-            for target in args.targets:
-                endpoint(target)
+            for value in args.targets:
+                target, expected = expectation(value) if args.mode == "verify" else (value, None)
                 if args.mode == "explain":
                     rows.append({"target": target, **profiles[0].explain(target, reveal=args.show_node_names)})
+                elif args.mode == "verify":
+                    profile = profiles[0]
+                    actual = profile.explain(target, reveal=True)
+                    result = ("undetermined" if actual["status"] != "static_match"
+                              else "pass" if actual["policy"] == expected else "mismatch")
+                    row = {"target": target, "result": result,
+                           "actual": display_route(actual, args.show_node_names)}
+                    if expected in BUILTINS or expected in profile.groups or args.show_node_names:
+                        row["expected_policy"] = expected
+                    rows.append(row)
                 else:
                     before, after = (p.explain(target, reveal=True) for p in profiles)
                     def signature(result):
@@ -347,9 +377,12 @@ def main(argv=None):
                     if change == "changed" and ret == 0:
                         ret = 3
                     rows.append({"target": target, "change": change,
-                                 "before": left.explain(target, reveal=args.show_node_names),
-                                 "after": right.explain(target, reveal=args.show_node_names)})
-            if args.require_known and ret == 0 and any(
+                                 "before": display_route(before, args.show_node_names),
+                                 "after": display_route(after, args.show_node_names)})
+            if args.mode == "verify" and ret == 0:
+                results = {row["result"] for row in rows}
+                ret = 3 if "mismatch" in results else 4 if "undetermined" in results else 0
+            if getattr(args, "require_known", False) and ret == 0 and any(
                     row.get("change") == "undetermined" or
                     ("status" in row and row["status"] != "static_match") for row in rows):
                 ret = 4

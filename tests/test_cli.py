@@ -146,3 +146,58 @@ rules: ['RULE-SET,missing,DIRECT', 'MATCH,invalid']
         p = self.profile("rules: ['AND,((DOMAIN,x.example),(NETWORK,TCP)),REJECT', 'MATCH,DIRECT']")
         self.assertEqual(p.explain("x.example")["first_uncertain_rule"], {"rule": 1, "type": "AND"})
         self.assertEqual(p.explain("x.example")["candidate"]["policy"], "DIRECT")
+
+    def test_verify_fixtures_as_a_regression_gate(self):
+        assertions = ("search.example=Asia-Example", "api.finance.example=DIRECT", "--json")
+        for fixture, code, statuses in (
+            ("before.yaml", 0, ["pass", "pass"]),
+            ("after.yaml", 3, ["mismatch", "pass"]),
+        ):
+            with self.subTest(fixture=fixture):
+                result = run("verify", ROOT / "examples" / fixture, *assertions)
+                self.assertEqual(result.returncode, code, result.stderr)
+                data = json.loads(result.stdout)
+                self.assertEqual(data["schema_version"], 1)
+                self.assertEqual([row["result"] for row in data["routes"]], statuses)
+
+    def test_verify_cannot_pass_on_a_later_candidate(self):
+        config = self.put("""rule-providers: {remote: {type: http, url: 'https://provider.invalid'}}
+rules: ['DOMAIN,known.example,REJECT', 'RULE-SET,remote,REJECT', 'MATCH,DIRECT']
+""")
+        unclear = run("verify", config, "api.example=DIRECT", "--json")
+        self.assertEqual(unclear.returncode, 4, unclear.stderr)
+        row = json.loads(unclear.stdout)["routes"][0]
+        self.assertEqual(row["result"], "undetermined")
+        self.assertEqual(row["actual"]["candidate"]["policy"], "DIRECT")
+        mismatch = run("verify", config, "api.example=DIRECT", "known.example=DIRECT")
+        self.assertEqual(mismatch.returncode, 3, mismatch.stderr)
+
+    def test_verify_validates_assertions_and_preserves_structural_errors(self):
+        config = self.put("rules: ['MATCH,DOES-NOT-EXIST']")
+        for assertion in ("example.org", "example.org=", "https://secret.invalid/path=DIRECT"):
+            with self.subTest(assertion=assertion):
+                invalid = run("verify", config, assertion)
+                self.assertEqual(invalid.returncode, 2, invalid.stderr)
+                self.assertNotIn("secret.invalid", invalid.stderr)
+        structural = run("verify", config, "example.org=DIRECT")
+        self.assertEqual(structural.returncode, 1, structural.stderr)
+
+    def test_verify_direct_node_labels_require_opt_in(self):
+        config = self.put("proxies: [{name: private-node, server: a-secret.invalid}]\nrules: ['MATCH,private-node']")
+        result = run("verify", config, "api.example=private-node", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("private-node", result.stdout + result.stderr)
+        self.assertNotIn("a-secret.invalid", result.stdout + result.stderr)
+        reveal = run("verify", config, "api.example=private-node", "--show-node-names", "--json")
+        self.assertEqual(reveal.returncode, 0, reveal.stderr)
+        self.assertIn("private-node", reveal.stdout)
+
+    def test_diff_redacts_node_from_undetermined_candidate(self):
+        config = self.put("""proxies: [{name: private-node}]
+rules: ['GEOIP,XX,DIRECT', 'MATCH,private-node']
+""")
+        result = run("diff", config, config, "api.example", "--require-known", "--json")
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertNotIn("private-node", result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["routes"][0]["before"]["candidate"]["policy_type"],
+                         "node")
