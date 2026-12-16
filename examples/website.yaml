@@ -1,0 +1,11 @@
+# Synthetic webpage traffic example. Not intended for deployment.
+mode: rule
+proxy-groups:
+  - {name: Site-Example, type: select, proxies: [DIRECT]}
+  - {name: CDN-Example, type: select, proxies: [DIRECT]}
+rules:
+  - DOMAIN-SUFFIX,store.example,Site-Example
+  - DOMAIN-SUFFIX,cdn.example,CDN-Example
+  - DOMAIN,static.cdn.example,Site-Example
+  - DOMAIN,telemetry.vendor.example,REJECT
+  - MATCH,DIRECT

@@ -64,19 +64,24 @@ class StrictYaml(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
-def load_config(path: Path):
+def read_local(path: Path, limit: int, label: str):
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
-            raise Invalid("expected a regular, non-symlink YAML file")
+            raise Invalid(f"expected a regular, non-symlink {label} file")
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
         with os.fdopen(os.open(path, flags), "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                raise Invalid("expected a regular YAML file")
-            raw = f.read(MAX_BYTES + 1)
+                raise Invalid(f"expected a regular {label} file")
+            raw = f.read(limit + 1)
     except OSError as exc:
-        raise Invalid("could not open YAML file") from exc
-    if len(raw) > MAX_BYTES:
-        raise Invalid("YAML exceeds 4 MiB")
+        raise Invalid(f"could not open {label} file") from exc
+    if len(raw) > limit:
+        raise Invalid(f"{label} exceeds {limit // (1024 * 1024)} MiB")
+    return raw
+
+
+def load_config(path: Path):
+    raw = read_local(path, MAX_BYTES, "YAML")
     try:
         result = yaml.load(raw.decode("utf-8-sig"), Loader=StrictYaml)
     except yaml.YAMLError as exc:
@@ -199,7 +204,8 @@ class Profile:
         self.nodes = set()
         self.groups = {}
         self.providers = {name(k) for k in mapping(data.get("proxy-providers", {}))}
-        self.rulesets = {name(k) for k in mapping(data.get("rule-providers", {}))}
+        self.ruleset_definitions = mapping(data.get("rule-providers", {}))
+        self.rulesets = {name(k) for k in self.ruleset_definitions}
         self.findings = []
         for entry in array(data.get("proxies", [])):
             label = name(mapping(entry).get("name"))
@@ -284,12 +290,13 @@ class Profile:
         if opaque:
             self.issue("notice", "runtime_or_provider_rules_not_evaluated", count=opaque)
 
-    def explain(self, raw, *, reveal=False):
+    def explain(self, raw, *, reveal=False, domain_providers=None):
         dest = endpoint(raw)
         if self.operation != "rule":
             return {"status": "undetermined", "reason": "not_rule_mode"}
         is_ip = not isinstance(dest, str)
         unknown = None
+        domain_providers = domain_providers or {}
         for r in self.rules:
             if r.policy in PASS_POLICIES:
                 continue
@@ -304,6 +311,8 @@ class Profile:
                 match = not is_ip and r.value in dest
             elif r.kind in CIDR_RULES and is_ip:
                 match = dest in r.value
+            elif r.kind == "RULE-SET" and r.value in domain_providers:
+                match = not is_ip and domain_providers[r.value](dest)
             elif unknown is None:
                 unknown = {"rule": r.index, "type": r.kind}
             if not match:
@@ -323,15 +332,20 @@ class Profile:
 
 
 def main(argv=None):
+    from . import simulate
+
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version="RouteBento 0.1.0")
     sub = parser.add_subparsers(dest="mode", required=True)
     for cmd, paths in (("check", ("config",)), ("explain", ("config",)),
-                       ("diff", ("before", "after")), ("verify", ("config",))):
+                       ("diff", ("before", "after")), ("verify", ("config",)),
+                       ("simulate", ("config",))):
         child = sub.add_parser(cmd, allow_abbrev=False)
         for key in paths:
             child.add_argument(key, type=Path)
-        if cmd != "check":
+        if cmd == "simulate":
+            simulate.arguments(child)
+        elif cmd != "check":
             child.add_argument("targets", nargs="+", metavar="TARGET=POLICY" if cmd == "verify" else "TARGET")
             if cmd != "verify":
                 child.add_argument("--require-known", action="store_true", help="fail on indeterminate routes")
@@ -348,7 +362,9 @@ def main(argv=None):
         all_issues = [p.findings for p in profiles]
         payload["findings"] = all_issues if len(profiles) == 2 else all_issues[0]
         ret = int(any(issue["severity"] == "error" for findings in all_issues for issue in findings))
-        if args.mode != "check":
+        if args.mode == "simulate":
+            payload.update(simulate.simulate(profiles[0], args))
+        elif args.mode != "check":
             if len(args.targets) > MAX_TARGETS:
                 raise Invalid("provide at most 128 targets")
             rows = []
@@ -399,6 +415,13 @@ def main(argv=None):
             print(f"{scope}: {len(findings)} finding(s)")
             for finding in findings:
                 print("  " + " ".join(f"{key}={value}" for key, value in finding.items()))
+        if args.mode == "simulate":
+            summary = payload["summary"]
+            print(f"page {payload['capture']['page']}/{payload['capture']['page_count']}: "
+                  f"{summary['requests']} request(s), {summary['hosts']} host(s), "
+                  f"{summary['distinct_confirmed_policies']} confirmed policy label(s)")
+            print(f"comparison: {payload['basis']}; "
+                  + ", ".join(f"{k}={v}" for k, v in summary["requests_by_comparison"].items()))
         for row in payload.get("routes", []):
             print(json.dumps(row, ensure_ascii=True))
     return ret
