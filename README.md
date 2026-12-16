@@ -30,7 +30,25 @@ The example changes the search policy because a broader suffix is now evaluated 
 
 `verify` is a CI gate for explicit routing expectations. It checks one or more `TARGET=POLICY` assertions against a single local config. It fails both on a definite mismatch and when it cannot prove a match (for example, an earlier remote rule set). A matched policy group is not proof of the actual egress IP or node.
 
-V1 does not emulate rule providers, GEO/process/logical rules, DNS, sniffing, UDP fallback, live selection, or proxy-group routing. Outside rule mode it does not predict matches. Under Rule mode it reports the first supported static candidate, not a verified IP or country. A matching group could choose a different node at runtime. See [Mihomo routing](https://wiki.metacubex.one/en/config/rules/) and [preset outbounds](https://wiki.metacubex.one/en/config/proxies/built-in/). Loon is not supported in this version.
+Except for the opt-in local domain snapshots below, RouteBento does not emulate rule providers. It does not emulate GEO/process/logical rules, DNS, sniffing, UDP fallback, live selection, or proxy-group routing. Outside rule mode it does not predict matches. Under Rule mode it reports the first supported static candidate, not a verified IP or country. A matching group could choose a different node at runtime. See [Mihomo routing](https://wiki.metacubex.one/en/config/rules/) and [preset outbounds](https://wiki.metacubex.one/en/config/proxies/built-in/). Loon is not supported in this version.
+
+## 🌐 Simulate a webpage / 模拟同一网页的分流
+
+```sh
+routebento simulate examples/website.yaml examples/website.har --target-policy Site-Example --allow-split telemetry.vendor.example
+```
+
+用 Chrome/Edge 开发者工具的 Network 面板清空记录、刷新要测的页面，再导出 [HAR (sanitized)](https://developer.chrome.com/docs/devtools/network/reference/#save-all-network-requests-to-a-har-file)。把脱敏 HAR 和你正在使用的 Mihomo/OpenClash YAML 都留在本机，将命令中的两个示例文件替换为实际路径。按页面聚合主站、API、静态资源等请求，报告每个主机的请求次数、确定命中的规则序号和策略，以及为何与基准不同。
+
+- **落到 `MATCH`**：没命中更具体的静态规则；若该域确实该换线，可在兜底前补一条精确 `DOMAIN`。
+- **宽规则抢先**：会指出挡在前面的规则；如果后面已有同域同目标策略的精确规则，建议检查能否前移，不重复加规则。
+- **显式策略或未知规则**：拦截、独立登录、支付、共享 CDN 等可能故意不同。指定 `--allow-split HOST` 排除确认过的例外；未知规则不猜结果、不生成补丁。
+
+Without `--target-policy`, the first captured Document host (or `--anchor HOST`) is only a comparison baseline, not an instruction to change routes. Use an explicit group or `DIRECT` to get review-only exact-host suggestions. Those suggestions affect **all** requests to that host, not only the captured page. For captures with multiple page references, select `--page N` in first-request order; entries without page references form a separate group. A capture without page references may mix tabs: record one page at a time. Add `--json` for a report that can be compared before and after manual edits.
+
+可选：`--domain-provider NAME=FILE` 用显式提供的本地 YAML 快照模拟配置中的 `behavior: domain` 规则集，仅支持精确域名和 `+.suffix`。不用快照时，远程规则集或 GEO/进程等规则若可能先命中，会标为未知；不会访问配置中的 URL 或自动读取配置指定的路径。 / This runs a **static, offline replay**, not browser playback, real network interception, or a live Mihomo core. It does not use HAR IP data to guess DNS, protocol, proxy egress or fallback. See [Mihomo domain providers](https://wiki.metacubex.one/en/config/rule-providers/content/).
+
+HAR 只取 HTTP(S)/WebSocket 主机名、页面归属和 Document 标记，报告不包含请求路径、参数、Cookie、请求头或正文；主机名仍可能敏感，请勿分享真实 HAR。上限 32 MiB、20,000 条请求、当前页面 256 个主机。不会改写配置或抓包文件。 / Divergence is diagnostic, not a failing exit code; use `verify` when you need a CI gate.
 
 ## 🔒 Private by design / 隐私
 
