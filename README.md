@@ -50,6 +50,19 @@ Without `--target-policy`, the first captured Document host (or `--anchor HOST`)
 
 HAR 只取 HTTP(S)/WebSocket 主机名、页面归属和 Document 标记，报告不包含请求路径、参数、Cookie、请求头或正文；主机名仍可能敏感，请勿分享真实 HAR。上限 32 MiB、20,000 条请求、当前页面 256 个主机。不会改写配置或抓包文件。 / Divergence is diagnostic, not a failing exit code; use `verify` when you need a CI gate.
 
+## 🧪 Save a regression report / 记录可复查基线
+
+```sh
+# 验收两个明确的路由 / assert two known routes
+routebento verify examples/before.yaml search.example=Asia-Example api.finance.example=DIRECT --json > verify.json
+
+# 导出合成网页的分流结果 / inspect a synthetic capture
+routebento simulate examples/website.yaml examples/website.har --target-policy Site-Example --allow-split telemetry.vendor.example --json > webpage-report.json
+python -m json.tool webpage-report.json
+```
+
+先保存基线，再只改一条规则、重复跑同一组断言。若想知道线路的**实际延迟**，用 [LinkBento](https://github.com/BuBuXSY/LinkBento) 测你有权测试的 HTTPS 服务；那和这里的静态判断是两种证据。 / Keep real reports local; compare the same targets before and after a small change.
+
 ## 🔒 Private by design / 隐私
 
 Reads local files only. Does not print raw rules, provider URLs, passwords, or server addresses; direct node labels are hidden unless requested. Explicit target domains and group labels are included, so keep reports local if those are sensitive. Do not commit full user configs. The first version rejects duplicate YAML keys and YAML merge keys (`<<`); simple bounded aliases are supported. Inputs must be regular YAML files up to 4 MiB.
